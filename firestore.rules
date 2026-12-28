@@ -1,0 +1,194 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Reusable Hardened Primitives ----
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidMemberId(id) {
+      return id is string
+        && id.size() == 12
+        && id.matches('^MM-[A-Z0-9]{2}-[A-Z0-9]{6}$');
+    }
+
+    function isValidOptionalPhotoUrl(data) {
+      return !('photoUrl' in data)
+        || (
+          data.photoUrl is string
+          && data.photoUrl.size() <= 40000
+          && (
+            data.photoUrl.size() == 0
+            || data.photoUrl.matches('^https://.*$')
+            || data.photoUrl.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')
+          )
+        );
+    }
+
+    // ---- Validation Blueprints ----
+    function isValidUserProfile(data) {
+      let requiredKeys = [
+        'uid',
+        'mindMitraId',
+        'fullName',
+        'email',
+        'phone',
+        'age',
+        'gender',
+        'authProvider',
+        'securityQuestion',
+        'securityAnswerSalt',
+        'securityAnswerHash',
+        'createdAt',
+        'updatedAt'
+      ];
+      let allowedKeys = [
+        'uid',
+        'mindMitraId',
+        'fullName',
+        'email',
+        'phone',
+        'age',
+        'gender',
+        'photoUrl',
+        'authProvider',
+        'securityQuestion',
+        'securityAnswerSalt',
+        'securityAnswerHash',
+        'createdAt',
+        'updatedAt'
+      ];
+
+      return data.keys().hasAll(requiredKeys)
+        && data.keys().hasOnly(allowedKeys)
+        && data.uid is string && data.uid == request.auth.uid && isValidId(data.uid)
+        && data.mindMitraId is string && isValidMemberId(data.mindMitraId)
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 120
+        && request.auth.token.email is string
+        && data.email.lower() == request.auth.token.email.lower()
+        && data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 20
+        && data.phone.matches('^\\+?[0-9\\s\\-()]{7,20}$')
+        && data.age is int && data.age >= 13 && data.age <= 120
+        && data.gender is string && data.gender in ['Female', 'Male', 'Non-binary', 'Prefer not to say']
+        && isValidOptionalPhotoUrl(data)
+        && data.authProvider is string && data.authProvider in ['password', 'google', 'google+password']
+        && data.securityQuestion is string && data.securityQuestion.size() >= 5 && data.securityQuestion.size() <= 140
+        && data.securityAnswerSalt is string && data.securityAnswerSalt.size() >= 16 && data.securityAnswerSalt.size() <= 64
+        && data.securityAnswerSalt.matches('^[a-f0-9]+$')
+        && data.securityAnswerHash is string && data.securityAnswerHash.size() == 64
+        && data.securityAnswerHash.matches('^[a-f0-9]{64}$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMemberIdLookup(data, memberId) {
+      let requiredKeys = [
+        'uid',
+        'mindMitraId',
+        'email',
+        'securityQuestion',
+        'securityAnswerSalt',
+        'securityAnswerHash',
+        'createdAt'
+      ];
+
+      return data.keys().hasAll(requiredKeys)
+        && data.keys().hasOnly(requiredKeys)
+        && data.uid is string && data.uid == request.auth.uid && isValidId(data.uid)
+        && data.mindMitraId is string && data.mindMitraId == memberId && isValidMemberId(data.mindMitraId)
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 120
+        && request.auth.token.email is string
+        && data.email.lower() == request.auth.token.email.lower()
+        && data.securityQuestion is string && data.securityQuestion.size() >= 5 && data.securityQuestion.size() <= 140
+        && data.securityAnswerSalt is string && data.securityAnswerSalt.size() >= 16 && data.securityAnswerSalt.size() <= 64
+        && data.securityAnswerSalt.matches('^[a-f0-9]+$')
+        && data.securityAnswerHash is string && data.securityAnswerHash.size() == 64
+        && data.securityAnswerHash.matches('^[a-f0-9]{64}$')
+        && data.createdAt is timestamp;
+    }
+
+    // ---- Private User Profiles (PII Isolated to Owner Only) ----
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/memberIds/$(incoming().mindMitraId));
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().mindMitraId == existing().mindMitraId
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'fullName',
+          'phone',
+          'age',
+          'gender',
+          'photoUrl',
+          'authProvider',
+          'securityQuestion',
+          'securityAnswerSalt',
+          'securityAnswerHash',
+          'updatedAt'
+        ]);
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // ---- Personalized MindMitra ID Lookup (Single-Doc Read Only, No Enumeration) ----
+    match /memberIds/{memberId} {
+      allow get: if isValidMemberId(memberId);
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidMemberId(memberId)
+        && isValidMemberIdLookup(incoming(), memberId)
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid));
+      allow update: if isSignedIn()
+        && isValidMemberId(memberId)
+        && existing().uid == request.auth.uid
+        && isValidMemberIdLookup(incoming(), memberId)
+        && incoming().uid == existing().uid
+        && incoming().mindMitraId == existing().mindMitraId
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'securityQuestion',
+          'securityAnswerSalt',
+          'securityAnswerHash'
+        ]);
+      allow delete: if isSignedIn()
+        && isValidMemberId(memberId)
+        && existing().uid == request.auth.uid;
+    }
+  }
+}

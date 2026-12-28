@@ -1,0 +1,6 @@
+{
+  "name": "MindMitra",
+  "description": "A personalized wellness companion that analyzes your expressions, voice, and responses to track your mood, stress and overall mental well-being.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
