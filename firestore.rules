@@ -206,6 +206,8 @@ service cloud.firestore {
         'reflectionMode',
         'reflectionText',
         'mediaDurationSec',
+        'audioDurationSec',
+        'videoDurationSec',
         'followUpAnswers',
         'rootCauseSummary',
         'completedAt',
@@ -284,9 +286,39 @@ service cloud.firestore {
         && data.reflectionMode is string && data.reflectionMode in ['text', 'audio', 'video']
         && (!('reflectionText' in data) || (data.reflectionText is string && data.reflectionText.size() <= 2000))
         && (!('mediaDurationSec' in data) || (data.mediaDurationSec is int && data.mediaDurationSec >= 0 && data.mediaDurationSec <= 600))
+        && (!('audioDurationSec' in data) || (data.audioDurationSec is int && data.audioDurationSec >= 0 && data.audioDurationSec <= 600))
+        && (!('videoDurationSec' in data) || (data.videoDurationSec is int && data.videoDurationSec >= 0 && data.videoDurationSec <= 600))
         && (!('followUpAnswers' in data) || (data.followUpAnswers is map && data.followUpAnswers.size() <= 10))
         && (!('rootCauseSummary' in data) || (data.rootCauseSummary is string && data.rootCauseSummary.size() <= 500))
         && data.completedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidJournalEntry(data, userId, entryId) {
+      let requiredKeys = [
+        'uid',
+        'entryId',
+        'dateKey',
+        'title',
+        'pages',
+        'moodEmoji',
+        'moodLabel',
+        'plainPreview',
+        'createdAt',
+        'updatedAt'
+      ];
+
+      return data.keys().hasAll(requiredKeys)
+        && data.keys().hasOnly(requiredKeys)
+        && data.uid is string && data.uid == userId && data.uid == request.auth.uid && isValidId(data.uid)
+        && data.entryId is string && data.entryId == entryId && isValidId(data.entryId)
+        && data.dateKey is string && isValidDateKey(data.dateKey)
+        && data.title is string && data.title.size() <= 120
+        && data.pages is list && data.pages.size() >= 1 && data.pages.size() <= 50
+        && data.moodEmoji is string && data.moodEmoji.size() >= 1 && data.moodEmoji.size() <= 16
+        && data.moodLabel is string && data.moodLabel.size() >= 1 && data.moodLabel.size() <= 40
+        && data.plainPreview is string && data.plainPreview.size() <= 600
+        && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
@@ -418,6 +450,8 @@ service cloud.firestore {
             'reflectionMode',
             'reflectionText',
             'mediaDurationSec',
+            'audioDurationSec',
+            'videoDurationSec',
             'followUpAnswers',
             'rootCauseSummary',
             'updatedAt'
@@ -438,6 +472,39 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && exists(/databases/$(database)/documents/users/$(userId));
         allow delete: if isSignedIn() && isValidId(userId) && isValidId(draftId) && request.auth.uid == userId;
+      }
+
+      // ---- Multi-Page Virtual Diary Journal Entries (Owner-Only) ----
+      match /journals/{entryId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(entryId) && request.auth.uid == userId;
+        allow list: if isSignedIn() && request.auth.uid == userId && resource.data.uid == request.auth.uid;
+        allow create: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(entryId)
+          && request.auth.uid == userId
+          && isValidJournalEntry(incoming(), userId, entryId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(entryId)
+          && request.auth.uid == userId
+          && isValidJournalEntry(incoming(), userId, entryId)
+          && incoming().uid == existing().uid
+          && incoming().entryId == existing().entryId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'dateKey',
+            'title',
+            'pages',
+            'moodEmoji',
+            'moodLabel',
+            'plainPreview',
+            'updatedAt'
+          ]);
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(entryId) && request.auth.uid == userId;
       }
     }
 

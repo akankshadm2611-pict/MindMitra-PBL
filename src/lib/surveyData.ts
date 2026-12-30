@@ -639,3 +639,88 @@ export function getDynamicRecommendation(
     image: '/src/assets/images/mindmitra_step_journal_1798006404050.jpg',
   };
 }
+
+export function sleepHoursToNumber(option?: SleepHoursOption): number | null {
+  switch (option) {
+    case 'Less than 4 hours':
+      return 3.5;
+    case '4–5 hours':
+      return 4.5;
+    case '6–7 hours':
+      return 6.5;
+    case '7–9 hours':
+      return 8;
+    case 'More than 9 hours':
+      return 9.5;
+    default:
+      return null;
+  }
+}
+
+export function getDynamicThought(
+  latestSurvey: DailySurveyRecord | null,
+  allSurveys: DailySurveyRecord[],
+  latestJournalMood?: string | null,
+): { line1: string; line2: string } {
+  if (!latestSurvey && !latestJournalMood) {
+    return {
+      line1: 'You are stronger',
+      line2: 'than you think ♡',
+    };
+  }
+
+  const streak = calculateStreak(new Set(allSurveys.map((s) => s.dateKey)));
+
+  if (!latestSurvey && latestJournalMood) {
+    if (['Happy', 'Joyful', 'Grateful', 'Calm'].includes(latestJournalMood)) {
+      return { line1: 'Hold onto this light', line2: 'you wrote into today ♡' };
+    }
+    if (['Sad', 'Anxious', 'Stressed', 'Frustrated'].includes(latestJournalMood)) {
+      return { line1: 'Putting feelings on paper', line2: 'already makes them lighter ♡' };
+    }
+    return { line1: 'Every honest page', line2: 'is a quiet act of care ♡' };
+  }
+
+  if (latestSurvey) {
+    const poorSleep =
+      latestSurvey.sleepQuality === 'Poor' ||
+      latestSurvey.sleepQuality === 'Very poor' ||
+      latestSurvey.sleepHours === 'Less than 4 hours';
+
+    if (latestSurvey.overwhelmLevel === 'Extremely' || latestSurvey.stressRating >= 8) {
+      return { line1: 'One slow breath at a time,', line2: 'not everything is due today ♡' };
+    }
+    if (latestSurvey.moodEmotion === 'Anxious' || latestJournalMood === 'Anxious') {
+      return { line1: 'You have survived every storm', line2: 'that worried you before ♡' };
+    }
+    if (latestSurvey.moodEmotion === 'Sad' || latestJournalMood === 'Sad') {
+      return { line1: 'Gentle days are allowed too;', line2: 'be soft with yourself today ♡' };
+    }
+    if (latestSurvey.moodEmotion === 'Irritated' || latestJournalMood === 'Frustrated') {
+      return { line1: 'Pause before you carry it—', line2: 'peace is worth protecting ♡' };
+    }
+    if (poorSleep || latestSurvey.energyLevel === 'Completely exhausted' || latestSurvey.moodEmotion === 'Tired') {
+      return { line1: 'Rest is not giving up,', line2: 'it is how you return steady ♡' };
+    }
+    if (streak >= 5 && latestSurvey.moodRating >= 7) {
+      return { line1: `${streak} days of showing up`, line2: 'for your own mind ♡' };
+    }
+    if (latestSurvey.moodRating >= 8 && latestSurvey.stressRating <= 4) {
+      return { line1: 'Savor the ease of today—', line2: 'you earned this calm ♡' };
+    }
+    if (latestSurvey.moodEmotion === 'Calm') {
+      return { line1: 'Quiet balance is', line2: 'its own kind of strength ♡' };
+    }
+    if (latestSurvey.stressRating >= 6) {
+      return { line1: 'Small pauses soften', line2: 'even the heaviest days ♡' };
+    }
+    if (latestSurvey.moodRating >= 7) {
+      return { line1: 'Let your steady joy', line2: 'guide the rest of today ♡' };
+    }
+  }
+
+  return {
+    line1: 'Progress can be quiet',
+    line2: 'and still mean everything ♡',
+  };
+}

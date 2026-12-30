@@ -24,15 +24,19 @@ import { LotusMark } from './LotusMark';
 import { WellnessChart, ChartRange } from './WellnessChart';
 import { StreakCalendar } from './StreakCalendar';
 import { DailyReportModal } from './DailyReportModal';
+import { JournalView } from './JournalView';
+import { ReportsView } from './ReportsView';
 import { getInitials } from '../lib/security';
 import {
   energyToShortLabel,
   getDynamicInsight,
   getDynamicRecommendation,
+  getDynamicThought,
   getLocalDateKey,
   sleepHoursToDisplay,
 } from '../lib/surveyData';
 import type { DailySurveyRecord } from '../types/survey';
+import type { JournalEntryRecord } from '../types/journal';
 import type { UserProfile } from '../types/user';
 
 type SidebarSection =
@@ -46,6 +50,8 @@ type SidebarSection =
 interface DashboardViewProps {
   profile: UserProfile;
   surveys: DailySurveyRecord[];
+  journals: JournalEntryRecord[];
+  onJournalsChange: (updater: (prev: JournalEntryRecord[]) => JournalEntryRecord[]) => void;
   todaySurveyPending: boolean;
   onStartSurvey: () => void;
   onOpenAccount: () => void;
@@ -65,6 +71,8 @@ const SIDEBAR_ITEMS: { id: SidebarSection; label: string; Icon: React.ElementTyp
 export function DashboardView({
   profile,
   surveys,
+  journals,
+  onJournalsChange,
   todaySurveyPending,
   onStartSurvey,
   onOpenAccount,
@@ -118,6 +126,15 @@ export function DashboardView({
 
   const insight = getDynamicInsight(todaySurvey || latestSurvey, profile);
   const recommendation = getDynamicRecommendation(todaySurvey || latestSurvey, profile);
+  const latestJournalMood = useMemo(() => {
+    if (journals.length === 0) return null;
+    const latest = [...journals].sort((a, b) => b.dateKey.localeCompare(a.dateKey))[0];
+    return latest?.moodLabel || null;
+  }, [journals]);
+  const thought = useMemo(
+    () => getDynamicThought(todaySurvey || latestSurvey, sortedSurveys, latestJournalMood),
+    [todaySurvey, latestSurvey, sortedSurveys, latestJournalMood],
+  );
   const selectedReportSurvey = useMemo(
     () =>
       selectedReportDate
@@ -405,7 +422,21 @@ export function DashboardView({
         </header>
 
         {/* Main View */}
-        {activeSection !== 'dashboard' ? (
+        {activeSection === 'journal' ? (
+          <JournalView
+            uid={profile.uid}
+            entries={journals}
+            onEntriesChange={onJournalsChange}
+          />
+        ) : activeSection === 'reports' ? (
+          <ReportsView
+            profile={profile}
+            surveys={sortedSurveys}
+            journals={journals}
+            onSelectDate={(dateKey) => setSelectedReportDate(dateKey)}
+            onStartSurvey={onStartSurvey}
+          />
+        ) : activeSection !== 'dashboard' ? (
           <main className="flex flex-1 flex-col items-center justify-center px-6 py-20 text-center">
             <h1 className="font-serif text-3xl font-medium text-[#1E1B18]">{activeSidebarLabel}</h1>
           </main>
@@ -650,9 +681,9 @@ export function DashboardView({
                     <path d="M0 120 Q80 95 160 122 T420 104 L420 140 L0 140 Z" fill="#5D7864" fillOpacity="0.65" />
                   </svg>
                   <p className="relative z-10 font-serif text-xl italic leading-snug text-[#1E2A22] sm:text-2xl">
-                    You are stronger
+                    {thought.line1}
                     <br />
-                    than you think ♡
+                    {thought.line2}
                   </p>
                 </section>
               </div>

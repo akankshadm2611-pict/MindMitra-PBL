@@ -199,6 +199,8 @@
         "reflectionMode": { "type": "string", "enum": ["text", "audio", "video"] },
         "reflectionText": { "type": "string", "maxLength": 2000 },
         "mediaDurationSec": { "type": "integer" },
+        "audioDurationSec": { "type": "integer" },
+        "videoDurationSec": { "type": "integer" },
         "followUpAnswers": { "type": "object" },
         "rootCauseSummary": { "type": "string", "maxLength": 500 },
         "completedAt": { "type": "string", "format": "date-time" },
@@ -246,6 +248,35 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "dateKey", "step", "updatedAt"]
+    },
+    "JournalEntry": {
+      "title": "JournalEntry",
+      "description": "Multi-page virtual diary journal entry owned by a single user with per-page paper style, safe structured rich text nodes, media metadata/thumbnails, and system-analyzed mood emoji.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "entryId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dateKey": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "title": { "type": "string", "maxLength": 120 },
+        "pages": { "type": "array", "description": "Array of diary pages (1 to 50), each with paperStyle, safe structured rich text nodes, and media attachments." },
+        "moodEmoji": { "type": "string", "maxLength": 16 },
+        "moodLabel": { "type": "string", "maxLength": 40 },
+        "plainPreview": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "entryId",
+        "dateKey",
+        "title",
+        "pages",
+        "moodEmoji",
+        "moodLabel",
+        "plainPreview",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -260,6 +291,10 @@
     "/users/{userId}/drafts/{draftId}": {
       "schema": { "$ref": "#/entities/SurveyDraft" },
       "description": "Owner-only auto-saved survey drafts."
+    },
+    "/users/{userId}/journals/{entryId}": {
+      "schema": { "$ref": "#/entities/JournalEntry" },
+      "description": "Owner-only multi-page virtual diary journal entries."
     },
     "/memberIds/{memberId}": {
       "schema": { "$ref": "#/entities/MemberIdLookup" },

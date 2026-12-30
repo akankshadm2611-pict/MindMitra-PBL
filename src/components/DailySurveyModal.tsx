@@ -102,18 +102,22 @@ export function DailySurveyView({
   );
   const [reflectionText, setReflectionText] = useState(existingTodaySurvey?.reflectionText || '');
 
-  // Q10 MediaRecorder state (kept in browser memory for preview, duration saved as metadata)
-  const [isRecording, setIsRecording] = useState(false);
-  const [recordingSeconds, setRecordingSeconds] = useState(
-    existingTodaySurvey?.mediaDurationSec || 0,
-  );
-  const [mediaPreviewUrl, setMediaPreviewUrl] = useState('');
-  const [mediaError, setMediaError] = useState('');
+  // Q10 Dual MediaRecorder state (Text + Video + Audio all shown together with graceful fallback)
+  const [activeRecorder, setActiveRecorder] = useState<'audio' | 'video' | null>(null);
+  const [videoSeconds, setVideoSeconds] = useState(existingTodaySurvey?.videoDurationSec || 0);
+  const [audioSeconds, setAudioSeconds] = useState(existingTodaySurvey?.audioDurationSec || 0);
+  const [videoPreviewUrl, setVideoPreviewUrl] = useState('');
+  const [audioPreviewUrl, setAudioPreviewUrl] = useState('');
+  const [videoError, setVideoError] = useState('');
+  const [audioError, setAudioError] = useState('');
+  const [videoDenied, setVideoDenied] = useState(false);
+  const [audioDenied, setAudioDenied] = useState(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const liveVideoRef = useRef<HTMLVideoElement>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
+  const activeRecorderRef = useRef<'audio' | 'video' | null>(null);
 
   // Dynamic follow-up answers
   const [followUpAnswers, setFollowUpAnswers] = useState<Record<string, string>>(
@@ -293,29 +297,54 @@ export function DailySurveyView({
   useEffect(() => {
     return () => {
       stopMediaTracks();
-      if (mediaPreviewUrl) {
-        URL.revokeObjectURL(mediaPreviewUrl);
-      }
+      if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
+      if (audioPreviewUrl) URL.revokeObjectURL(audioPreviewUrl);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const clearRecordedMedia = () => {
-    stopMediaTracks();
-    if (mediaPreviewUrl) {
-      URL.revokeObjectURL(mediaPreviewUrl);
+  const clearRecordedMedia = (kind: 'audio' | 'video') => {
+    if (activeRecorderRef.current === kind) {
+      stopMediaTracks();
+      activeRecorderRef.current = null;
+      setActiveRecorder(null);
     }
-    setMediaPreviewUrl('');
-    setRecordingSeconds(0);
-    setMediaError('');
-    setIsRecording(false);
+    if (kind === 'video') {
+      if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
+      setVideoPreviewUrl('');
+      setVideoSeconds(0);
+      setVideoError('');
+    } else {
+      if (audioPreviewUrl) URL.revokeObjectURL(audioPreviewUrl);
+      setAudioPreviewUrl('');
+      setAudioSeconds(0);
+      setAudioError('');
+    }
+  };
+
+  const handleStopRecording = () => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+    }
+    activeRecorderRef.current = null;
+    setActiveRecorder(null);
   };
 
   const handleStartRecording = async (kind: 'audio' | 'video') => {
-    clearRecordedMedia();
-    setMediaError('');
+    if (activeRecorderRef.current) {
+      handleStopRecording();
+    }
+    clearRecordedMedia(kind);
+
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      setMediaError(`Your browser does not support ${kind} recording. You can type a response instead.`);
+      const msg = `${kind === 'video' ? 'Camera' : 'Microphone'} recording is not available in this browser. We will continue with the accessible inputs.`;
+      if (kind === 'video') {
+        setVideoDenied(true);
+        setVideoError(msg);
+      } else {
+        setAudioDenied(true);
+        setAudioError(msg);
+      }
       return;
     }
 
@@ -323,7 +352,15 @@ export function DailySurveyView({
       const stream = await navigator.mediaDevices.getUserMedia(
         kind === 'video' ? { audio: true, video: true } : { audio: true },
       );
+      if (kind === 'video') setVideoDenied(false);
+      else setAudioDenied(false);
+
       mediaStreamRef.current = stream;
+      activeRecorderRef.current = kind;
+      setActiveRecorder(kind);
+      markEdited();
+      setReflectionMode(kind);
+
       if (kind === 'video' && liveVideoRef.current) {
         liveVideoRef.current.srcObject = stream;
       }
@@ -340,34 +377,39 @@ export function DailySurveyView({
         const mimeType = kind === 'video' ? 'video/webm' : 'audio/webm';
         const blob = new Blob(chunksRef.current, { type: mimeType });
         const url = URL.createObjectURL(blob);
-        setMediaPreviewUrl(url);
+        if (kind === 'video') setVideoPreviewUrl(url);
+        else setAudioPreviewUrl(url);
         stopMediaTracks();
+        activeRecorderRef.current = null;
+        setActiveRecorder(null);
       };
 
       recorder.start();
-      setIsRecording(true);
       const startedAt = Date.now();
       timerRef.current = window.setInterval(() => {
-        const elapsed = Math.floor((Date.now() - startedAt) / 1000);
-        setRecordingSeconds(Math.min(elapsed, 600));
+        const elapsed = Math.min(Math.floor((Date.now() - startedAt) / 1000), 600);
+        if (kind === 'video') setVideoSeconds(elapsed);
+        else setAudioSeconds(elapsed);
         if (elapsed >= 180) {
           recorder.stop();
-          setIsRecording(false);
         }
       }, 500);
     } catch {
       stopMediaTracks();
-      setMediaError(
-        `Permission for ${kind === 'video' ? 'camera/microphone' : 'microphone'} was denied. You can allow it or type a response instead.`,
-      );
+      activeRecorderRef.current = null;
+      setActiveRecorder(null);
+      const msg =
+        kind === 'video'
+          ? 'Camera access was denied or unavailable. Only accessible inputs will be used.'
+          : 'Microphone access was denied or unavailable. Only accessible inputs will be used.';
+      if (kind === 'video') {
+        setVideoDenied(true);
+        setVideoError(msg);
+      } else {
+        setAudioDenied(true);
+        setAudioError(msg);
+      }
     }
-  };
-
-  const handleStopRecording = () => {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      mediaRecorderRef.current.stop();
-    }
-    setIsRecording(false);
   };
 
   const markEdited = () => {
@@ -423,7 +465,7 @@ export function DailySurveyView({
         setError('Please select how mentally overwhelmed you feel today.');
         return;
       }
-      if (isRecording) {
+      if (activeRecorder) {
         handleStopRecording();
       }
       markEdited();
@@ -465,6 +507,10 @@ export function DailySurveyView({
       ? stressOtherNote.trim().slice(0, 200)
       : '';
 
+    const derivedMode: ReflectionMode =
+      videoSeconds > 0 ? 'video' : audioSeconds > 0 ? 'audio' : 'text';
+    const maxMediaSec = Math.min(Math.max(videoSeconds, audioSeconds), 600);
+
     const sharedFields: Record<string, unknown> = {
       moodEmotion,
       moodRating,
@@ -476,16 +522,16 @@ export function DailySurveyView({
       energyScore,
       motivationLevel,
       overwhelmLevel,
-      reflectionMode,
+      reflectionMode: derivedMode,
       followUpAnswers: cleanFollowUps,
       updatedAt: serverTimestamp(),
     };
 
     if (cleanOther) sharedFields.stressOtherNote = cleanOther;
     if (cleanReflection) sharedFields.reflectionText = cleanReflection;
-    if (reflectionMode !== 'text' && recordingSeconds > 0) {
-      sharedFields.mediaDurationSec = Math.min(Math.round(recordingSeconds), 600);
-    }
+    if (maxMediaSec > 0) sharedFields.mediaDurationSec = maxMediaSec;
+    if (audioSeconds > 0) sharedFields.audioDurationSec = Math.min(Math.round(audioSeconds), 600);
+    if (videoSeconds > 0) sharedFields.videoDurationSec = Math.min(Math.round(videoSeconds), 600);
     if (rootCauseSummary) sharedFields.rootCauseSummary = rootCauseSummary;
 
     try {
@@ -520,11 +566,11 @@ export function DailySurveyView({
         energyScore,
         motivationLevel,
         overwhelmLevel,
-        reflectionMode,
+        reflectionMode: derivedMode,
         ...(cleanReflection ? { reflectionText: cleanReflection } : {}),
-        ...(reflectionMode !== 'text' && recordingSeconds > 0
-          ? { mediaDurationSec: Math.min(Math.round(recordingSeconds), 600) }
-          : {}),
+        ...(maxMediaSec > 0 ? { mediaDurationSec: maxMediaSec } : {}),
+        ...(audioSeconds > 0 ? { audioDurationSec: Math.min(Math.round(audioSeconds), 600) } : {}),
+        ...(videoSeconds > 0 ? { videoDurationSec: Math.min(Math.round(videoSeconds), 600) } : {}),
         followUpAnswers: cleanFollowUps,
         ...(rootCauseSummary ? { rootCauseSummary } : {}),
       };
@@ -913,132 +959,178 @@ export function DailySurveyView({
                 </div>
               </div>
 
-              <div>
-                <h2 className="font-sans text-base font-semibold text-[#1E1B18]">
-                  Q10. Is there anything on your mind that you would like to share?
-                </h2>
-
-                {/* 3 Input Method Tabs */}
-                <div className="mt-3 flex gap-2 rounded-xl border border-[#E3DBD0] bg-[#FAF7F2] p-1">
-                  {(
-                    [
-                      { id: 'text', label: 'Type a response', Icon: Type },
-                      { id: 'audio', label: 'Record audio', Icon: Mic },
-                      { id: 'video', label: 'Record video', Icon: Video },
-                    ] as const
-                  ).map(({ id, label, Icon }) => (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => {
-                        if (isRecording) handleStopRecording();
-                        setMediaError('');
-                        markEdited();
-                        setReflectionMode(id);
-                      }}
-                      className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-medium transition-colors sm:text-sm ${
-                        reflectionMode === id
-                          ? 'bg-white text-[#1E1B18] shadow-sm'
-                          : 'text-[#665E55] hover:text-[#1E1B18]'
-                      }`}
-                    >
-                      <Icon className="h-4 w-4 shrink-0" />
-                      <span className="hidden sm:inline">{label}</span>
-                      <span className="sm:hidden">{id === 'text' ? 'Type' : id === 'audio' ? 'Audio' : 'Video'}</span>
-                    </button>
-                  ))}
+              <div className="space-y-4">
+                <div>
+                  <h2 className="font-sans text-base font-semibold text-[#1E1B18]">
+                    Q10. Is there anything on your mind that you would like to share?
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[#736A60]">
+                    You can share through text, video, and audio. If camera or microphone access is
+                    denied, we will simply use whichever inputs are accessible.
+                  </p>
                 </div>
 
-                {reflectionMode === 'text' && (
+                {/* 1. Text Response */}
+                <div className="rounded-2xl border border-[#E3DBD0] bg-[#FAF7F2] p-4">
+                  <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-[#1E1B18]">
+                    <Type className="h-4 w-4 text-[#5C755D]" />
+                    <span>1. Write your response</span>
+                  </div>
                   <textarea
-                    rows={4}
+                    rows={3}
                     maxLength={2000}
                     value={reflectionText}
                     onChange={(event) => {
                       markEdited();
                       setReflectionText(event.target.value);
                     }}
-                    placeholder="Write freely about how you are feeling today..."
-                    className="mt-3 w-full resize-none rounded-xl border border-[#DCD4CA] bg-[#FAF7F2] p-3.5 text-sm leading-relaxed text-[#1E1B18] placeholder-[#8C8277] focus:border-[#C86D51] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#C86D51]/20"
+                    placeholder="Type freely about how you are feeling today..."
+                    className="w-full resize-none rounded-xl border border-[#DCD4CA] bg-white p-3 text-sm leading-relaxed text-[#1E1B18] placeholder-[#8C8277] focus:border-[#C86D51] focus:outline-none focus:ring-2 focus:ring-[#C86D51]/20"
                   />
-                )}
+                </div>
 
-                {(reflectionMode === 'audio' || reflectionMode === 'video') && (
-                  <div className="mt-3 rounded-2xl border border-[#E3DBD0] bg-[#FAF7F2] p-5 text-center">
-                    {reflectionMode === 'video' && isRecording && (
-                      <video
-                        ref={liveVideoRef}
-                        autoPlay
-                        muted
-                        playsInline
-                        className="mx-auto mb-3 aspect-video w-full max-w-sm rounded-xl bg-[#1E1B18] object-cover"
-                      />
-                    )}
-
-                    {mediaPreviewUrl && reflectionMode === 'audio' && (
-                      <audio controls src={mediaPreviewUrl} className="mx-auto mb-3 w-full max-w-sm" />
-                    )}
-
-                    {mediaPreviewUrl && reflectionMode === 'video' && (
-                      <video
-                        controls
-                        src={mediaPreviewUrl}
-                        className="mx-auto mb-3 aspect-video w-full max-w-sm rounded-xl bg-[#1E1B18]"
-                      />
-                    )}
-
-                    <div className="flex flex-wrap items-center justify-center gap-3">
-                      {isRecording ? (
-                        <button
-                          type="button"
-                          onClick={handleStopRecording}
-                          className="inline-flex items-center gap-2 rounded-full bg-[#C86D51] px-5 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-[#B35A3F]"
-                        >
-                          <Square className="h-3.5 w-3.5 fill-current" />
-                          <span>Stop ({formatDuration(recordingSeconds)})</span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => handleStartRecording(reflectionMode)}
-                          className="inline-flex items-center gap-2 rounded-full bg-[#5C755D] px-5 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-[#4B624C]"
-                        >
-                          {reflectionMode === 'audio' ? (
-                            <Mic className="h-4 w-4" />
-                          ) : (
-                            <Video className="h-4 w-4" />
-                          )}
-                          <span>
-                            {mediaPreviewUrl
-                              ? `Re-record ${reflectionMode}`
-                              : `Start ${reflectionMode} recording`}
-                          </span>
-                        </button>
-                      )}
-
-                      {mediaPreviewUrl && !isRecording && (
-                        <button
-                          type="button"
-                          onClick={clearRecordedMedia}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-[#DCD4CA] bg-white px-4 py-2 text-sm text-[#9F3D22] hover:border-[#C86D51]"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                          <span>Remove</span>
-                        </button>
-                      )}
+                {/* 2. Video Response */}
+                <div className="rounded-2xl border border-[#E3DBD0] bg-[#FAF7F2] p-4">
+                  <div className="mb-2.5 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-sm font-semibold text-[#1E1B18]">
+                      <Video className="h-4 w-4 text-[#8F74BC]" />
+                      <span>2. Record a video reflection</span>
                     </div>
+                    {videoSeconds > 0 && activeRecorder !== 'video' && (
+                      <span className="text-[11px] font-medium tabular-nums text-[#4E684F]">
+                        Recorded {formatDuration(videoSeconds)}
+                      </span>
+                    )}
+                    {videoDenied && (
+                      <span className="text-[11px] font-medium text-[#8C6D4F]">Skipped (no access)</span>
+                    )}
+                  </div>
 
-                    {mediaError && (
-                      <p className="mt-3 text-xs text-[#9F3D22]" role="alert">
-                        {mediaError}
-                      </p>
+                  {activeRecorder === 'video' && (
+                    <video
+                      ref={liveVideoRef}
+                      autoPlay
+                      muted
+                      playsInline
+                      className="mx-auto mb-3 aspect-video w-full max-w-sm rounded-xl bg-[#1E1B18] object-cover"
+                    />
+                  )}
+                  {videoPreviewUrl && activeRecorder !== 'video' && (
+                    <video
+                      controls
+                      src={videoPreviewUrl}
+                      className="mx-auto mb-3 aspect-video w-full max-w-sm rounded-xl bg-[#1E1B18]"
+                    />
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {activeRecorder === 'video' ? (
+                      <button
+                        type="button"
+                        onClick={handleStopRecording}
+                        className="inline-flex items-center gap-2 rounded-full bg-[#C86D51] px-4 py-2 text-xs font-medium text-white shadow-sm hover:bg-[#B35A3F]"
+                      >
+                        <Square className="h-3.5 w-3.5 fill-current" />
+                        <span>Stop video ({formatDuration(videoSeconds)})</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void handleStartRecording('video')}
+                        className="inline-flex items-center gap-2 rounded-full bg-[#5C755D] px-4 py-2 text-xs font-medium text-white shadow-sm hover:bg-[#4B624C]"
+                      >
+                        <Video className="h-3.5 w-3.5" />
+                        <span>
+                          {videoPreviewUrl ? 'Re-record video' : videoDenied ? 'Retry camera' : 'Start video recording'}
+                        </span>
+                      </button>
                     )}
 
-                    <p className="mt-3 text-xs text-[#736A60]">
-                      Your recording stays private on this device for preview; only check-in duration is logged.
-                    </p>
+                    {videoPreviewUrl && activeRecorder !== 'video' && (
+                      <button
+                        type="button"
+                        onClick={() => clearRecordedMedia('video')}
+                        className="inline-flex items-center gap-1 rounded-full border border-[#DCD4CA] bg-white px-3.5 py-1.5 text-xs text-[#9F3D22] hover:border-[#C86D51]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Remove</span>
+                      </button>
+                    )}
                   </div>
-                )}
+
+                  {videoError && (
+                    <p className="mt-2 text-xs text-[#8C4D32]" role="status">
+                      {videoError}
+                    </p>
+                  )}
+                </div>
+
+                {/* 3. Audio Response */}
+                <div className="rounded-2xl border border-[#E3DBD0] bg-[#FAF7F2] p-4">
+                  <div className="mb-2.5 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-sm font-semibold text-[#1E1B18]">
+                      <Mic className="h-4 w-4 text-[#C86D51]" />
+                      <span>3. Record an audio note</span>
+                    </div>
+                    {audioSeconds > 0 && activeRecorder !== 'audio' && (
+                      <span className="text-[11px] font-medium tabular-nums text-[#4E684F]">
+                        Recorded {formatDuration(audioSeconds)}
+                      </span>
+                    )}
+                    {audioDenied && (
+                      <span className="text-[11px] font-medium text-[#8C6D4F]">Skipped (no access)</span>
+                    )}
+                  </div>
+
+                  {audioPreviewUrl && activeRecorder !== 'audio' && (
+                    <audio controls src={audioPreviewUrl} className="mb-3 w-full max-w-sm" />
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {activeRecorder === 'audio' ? (
+                      <button
+                        type="button"
+                        onClick={handleStopRecording}
+                        className="inline-flex items-center gap-2 rounded-full bg-[#C86D51] px-4 py-2 text-xs font-medium text-white shadow-sm hover:bg-[#B35A3F]"
+                      >
+                        <Square className="h-3.5 w-3.5 fill-current" />
+                        <span>Stop audio ({formatDuration(audioSeconds)})</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void handleStartRecording('audio')}
+                        className="inline-flex items-center gap-2 rounded-full bg-[#C86D51] px-4 py-2 text-xs font-medium text-white shadow-sm hover:bg-[#B35A3F]"
+                      >
+                        <Mic className="h-3.5 w-3.5" />
+                        <span>
+                          {audioPreviewUrl ? 'Re-record audio' : audioDenied ? 'Retry microphone' : 'Start audio recording'}
+                        </span>
+                      </button>
+                    )}
+
+                    {audioPreviewUrl && activeRecorder !== 'audio' && (
+                      <button
+                        type="button"
+                        onClick={() => clearRecordedMedia('audio')}
+                        className="inline-flex items-center gap-1 rounded-full border border-[#DCD4CA] bg-white px-3.5 py-1.5 text-xs text-[#9F3D22] hover:border-[#C86D51]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Remove</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {audioError && (
+                    <p className="mt-2 text-xs text-[#8C4D32]" role="status">
+                      {audioError}
+                    </p>
+                  )}
+                </div>
+
+                <p className="text-[11px] text-[#7A7168]">
+                  Recordings stay private on this device for preview; only check-in durations are saved.
+                </p>
               </div>
             </div>
           )}

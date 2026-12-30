@@ -199,25 +199,48 @@ export function DailyReportModal({
             </section>
 
             {/* Reflection (Q10) */}
-            {(survey.reflectionText || (survey.reflectionMode !== 'text' && survey.mediaDurationSec)) && (
+            {(survey.reflectionText ||
+              survey.videoDurationSec ||
+              survey.audioDurationSec ||
+              (survey.reflectionMode !== 'text' && survey.mediaDurationSec)) && (
               <section className="rounded-xl border border-[#DFD6CB] bg-white/70 p-4">
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-[#736A60]">
-                  Your Reflection ({survey.reflectionMode})
+                  Your Reflection
                 </h3>
                 {survey.reflectionText && (
                   <p className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-[#2A241E]">
                     {survey.reflectionText}
                   </p>
                 )}
-                {survey.reflectionMode !== 'text' && survey.mediaDurationSec ? (
-                  <p className="mt-1.5 text-xs text-[#665E55]">
-                    Recorded {survey.reflectionMode} check-in duration:{' '}
-                    <span className="font-medium tabular-nums">
-                      {formatDuration(survey.mediaDurationSec)}
-                    </span>{' '}
-                    (kept private on recording device).
-                  </p>
-                ) : null}
+                <div className="mt-2 flex flex-wrap gap-3 text-xs text-[#665E55]">
+                  {survey.videoDurationSec ? (
+                    <span>
+                      Video recorded:{' '}
+                      <span className="font-medium tabular-nums">
+                        {formatDuration(survey.videoDurationSec)}
+                      </span>
+                    </span>
+                  ) : null}
+                  {survey.audioDurationSec ? (
+                    <span>
+                      Audio recorded:{' '}
+                      <span className="font-medium tabular-nums">
+                        {formatDuration(survey.audioDurationSec)}
+                      </span>
+                    </span>
+                  ) : null}
+                  {!survey.videoDurationSec &&
+                  !survey.audioDurationSec &&
+                  survey.reflectionMode !== 'text' &&
+                  survey.mediaDurationSec ? (
+                    <span>
+                      Recorded {survey.reflectionMode}:{' '}
+                      <span className="font-medium tabular-nums">
+                        {formatDuration(survey.mediaDurationSec)}
+                      </span>
+                    </span>
+                  ) : null}
+                </div>
               </section>
             )}
 

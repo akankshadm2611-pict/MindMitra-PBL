@@ -18,6 +18,7 @@ import { OperationType, auth, db, handleFirestoreError } from './lib/firebase';
 import { getInitials } from './lib/security';
 import { getLocalDateKey } from './lib/surveyData';
 import type { DailySurveyRecord } from './types/survey';
+import type { JournalEntryRecord } from './types/journal';
 import type { UserProfile } from './types/user';
 
 type AppView = 'landing' | 'survey' | 'dashboard';
@@ -71,6 +72,7 @@ export default function App() {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [surveys, setSurveys] = useState<DailySurveyRecord[]>([]);
+  const [journals, setJournals] = useState<JournalEntryRecord[]>([]);
 
   const loadUserSurveys = useCallback(async (uid: string): Promise<DailySurveyRecord[]> => {
     const path = `users/${uid}/surveys`;
@@ -85,12 +87,27 @@ export default function App() {
     }
   }, []);
 
+  const loadUserJournals = useCallback(async (uid: string): Promise<JournalEntryRecord[]> => {
+    const path = `users/${uid}/journals`;
+    try {
+      const q = query(collection(db, 'users', uid, 'journals'), where('uid', '==', uid), limit(100));
+      const snap = await getDocs(q);
+      const list = snap.docs.map((d) => d.data() as JournalEntryRecord);
+      setJournals(list);
+      return list;
+    } catch {
+      // Non-blocking: journal gallery falls back to empty if offline
+      return [];
+    }
+  }, []);
+
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
       if (!user) {
         setUserProfile(null);
         setSurveys([]);
+        setJournals([]);
         setAuthReady(true);
         return;
       }
@@ -100,10 +117,11 @@ export default function App() {
         if (profileSnap.exists()) {
           const profile = profileSnap.data() as UserProfile;
           setUserProfile(profile);
-          await loadUserSurveys(user.uid);
+          await Promise.all([loadUserSurveys(user.uid), loadUserJournals(user.uid)]);
         } else {
           setUserProfile(null);
           setSurveys([]);
+          setJournals([]);
         }
       } catch (err) {
         handleFirestoreError(err, OperationType.GET, `users/${user.uid}`);
@@ -113,7 +131,7 @@ export default function App() {
     });
 
     return unsubscribe;
-  }, [loadUserSurveys]);
+  }, [loadUserSurveys, loadUserJournals]);
 
   const openAuth = (mode: AuthMode) => {
     setMobileMenuOpen(false);
@@ -128,11 +146,15 @@ export default function App() {
     if (meta?.isNewSignup) {
       // Wait for user to copy MindMitra ID & click "Continue to Daily Check-in"
       setSurveys([]);
+      setJournals([]);
       return;
     }
 
     // Returning user logging in: check if today's daily survey is already completed
-    const loaded = await loadUserSurveys(profile.uid);
+    const [loaded] = await Promise.all([
+      loadUserSurveys(profile.uid),
+      loadUserJournals(profile.uid),
+    ]);
     const todayKey = getLocalDateKey();
     const doneToday = loaded.some((s) => s.dateKey === todayKey);
     setAppView(doneToday ? 'dashboard' : 'survey');
@@ -156,6 +178,7 @@ export default function App() {
     setUserProfile(null);
     setFirebaseUser(null);
     setSurveys([]);
+    setJournals([]);
     setAccountOpen(false);
     setMobileMenuOpen(false);
     setAppView('landing');
@@ -190,6 +213,8 @@ export default function App() {
         <DashboardView
           profile={userProfile}
           surveys={surveys}
+          journals={journals}
+          onJournalsChange={setJournals}
           todaySurveyPending={todaySurveyPending}
           onStartSurvey={() => setAppView('survey')}
           onOpenAccount={() => setAccountOpen(true)}

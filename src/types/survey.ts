@@ -72,6 +72,8 @@ export interface DailySurveyRecord {
   reflectionMode: ReflectionMode;
   reflectionText?: string;
   mediaDurationSec?: number;
+  audioDurationSec?: number;
+  videoDurationSec?: number;
   followUpAnswers?: Record<string, string>;
   rootCauseSummary?: string;
   completedAt?: Timestamp;
