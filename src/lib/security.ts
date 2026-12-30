@@ -4,6 +4,21 @@
 export const ALLOWED_GENDERS = ['Female', 'Male', 'Non-binary', 'Prefer not to say'] as const;
 export type GenderOption = (typeof ALLOWED_GENDERS)[number];
 
+export const MENTAL_HISTORY_OPTIONS = [
+  'None',
+  'Anxiety',
+  'Depression',
+  'Burnout / Chronic Stress',
+  'PTSD / Trauma',
+  'Bipolar Disorder',
+  'OCD',
+  'ADHD',
+  'Sleep Disorder',
+  'Other',
+  'Prefer not to say',
+] as const;
+export type MentalHistoryOption = (typeof MENTAL_HISTORY_OPTIONS)[number];
+
 export const SECURITY_QUESTIONS = [
   'What was the name of your first school?',
   'In which city were you born?',
@@ -23,6 +38,7 @@ export const VALIDATION_LIMITS = {
   ageMin: 13,
   ageMax: 120,
   photoUrlMax: 40000,
+  historyNoteMax: 300,
   questionMin: 5,
   questionMax: 140,
   answerMin: 2,

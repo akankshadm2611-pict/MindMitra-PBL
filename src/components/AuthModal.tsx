@@ -37,7 +37,9 @@ import {
   ALLOWED_GENDERS,
   EMAIL_REGEX,
   GenderOption,
+  MENTAL_HISTORY_OPTIONS,
   MINDMITRA_ID_REGEX,
+  MentalHistoryOption,
   PHONE_REGEX,
   SECURITY_QUESTIONS,
   VALIDATION_LIMITS,
@@ -59,7 +61,8 @@ interface AuthModalProps {
   googlePrefillUser?: User | null;
   onClose: () => void;
   onSwitchMode: (mode: AuthMode) => void;
-  onProfileReady: (profile: UserProfile) => void;
+  onProfileReady: (profile: UserProfile, meta?: { isNewSignup?: boolean }) => void;
+  onContinueAfterSignup?: (profile: UserProfile) => void;
 }
 
 const STEP_LABELS = ['Basic Info', 'About You', 'Security', 'Review'] as const;
@@ -130,6 +133,7 @@ export function AuthModal({
   onClose,
   onSwitchMode,
   onProfileReady,
+  onContinueAfterSignup,
 }: AuthModalProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -147,6 +151,10 @@ export function AuthModal({
   const [age, setAge] = useState('');
   const [gender, setGender] = useState<GenderOption | ''>('');
   const [photoUrl, setPhotoUrl] = useState('');
+  const [personalHistory, setPersonalHistory] = useState<MentalHistoryOption[]>([]);
+  const [personalHistoryNote, setPersonalHistoryNote] = useState('');
+  const [familyHistory, setFamilyHistory] = useState<MentalHistoryOption[]>([]);
+  const [familyHistoryNote, setFamilyHistoryNote] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -212,6 +220,10 @@ export function AuthModal({
     setAge('');
     setGender('');
     setPhotoUrl('');
+    setPersonalHistory([]);
+    setPersonalHistoryNote('');
+    setFamilyHistory([]);
+    setFamilyHistoryNote('');
     setPassword('');
     setConfirmPassword('');
     setShowPassword(false);
@@ -264,7 +276,7 @@ export function AuthModal({
 
       if (snap && snap.exists()) {
         const profile = snap.data() as UserProfile;
-        onProfileReady(profile);
+        onProfileReady(profile, { isNewSignup: false });
         handleClose();
         return;
       }
@@ -334,7 +346,7 @@ export function AuthModal({
       }
 
       if (profileSnap && profileSnap.exists()) {
-        onProfileReady(profileSnap.data() as UserProfile);
+        onProfileReady(profileSnap.data() as UserProfile, { isNewSignup: false });
         handleClose();
       } else {
         // Signed into Auth but profile incomplete -> guide to complete wizard
@@ -364,6 +376,25 @@ export function AuthModal({
     } finally {
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
+  };
+
+  const toggleHistoryOption = (
+    setter: React.Dispatch<React.SetStateAction<MentalHistoryOption[]>>,
+    option: MentalHistoryOption,
+  ) => {
+    setter((prev) => {
+      if (option === 'None' || option === 'Prefer not to say') {
+        return prev.includes(option) ? [] : [option];
+      }
+      const withoutExclusive = prev.filter(
+        (item) => item !== 'None' && item !== 'Prefer not to say',
+      );
+      if (withoutExclusive.includes(option)) {
+        return withoutExclusive.filter((item) => item !== option);
+      }
+      if (withoutExclusive.length >= 10) return withoutExclusive;
+      return [...withoutExclusive, option];
+    });
   };
 
   // --- Strict Step Validation Gates ---
@@ -521,6 +552,9 @@ export function AuthModal({
       const securityAnswerSalt = generateSaltHex(16);
       const securityAnswerHash = await hashSecurityAnswer(securityAnswer, securityAnswerSalt);
 
+      const cleanPersonalNote = personalHistoryNote.trim().slice(0, VALIDATION_LIMITS.historyNoteMax);
+      const cleanFamilyNote = familyHistoryNote.trim().slice(0, VALIDATION_LIMITS.historyNoteMax);
+
       const userPayload: Record<string, unknown> = {
         uid: activeUser.uid,
         mindMitraId,
@@ -538,6 +572,18 @@ export function AuthModal({
       };
       if (photoUrl) {
         userPayload.photoUrl = photoUrl;
+      }
+      if (personalHistory.length > 0) {
+        userPayload.personalHistory = personalHistory;
+      }
+      if (cleanPersonalNote) {
+        userPayload.personalHistoryNote = cleanPersonalNote;
+      }
+      if (familyHistory.length > 0) {
+        userPayload.familyHistory = familyHistory;
+      }
+      if (cleanFamilyNote) {
+        userPayload.familyHistoryNote = cleanFamilyNote;
       }
 
       const lookupPayload = {
@@ -569,6 +615,10 @@ export function AuthModal({
         age: numericAge,
         gender: gender as GenderOption,
         ...(photoUrl ? { photoUrl } : {}),
+        ...(personalHistory.length > 0 ? { personalHistory } : {}),
+        ...(cleanPersonalNote ? { personalHistoryNote: cleanPersonalNote } : {}),
+        ...(familyHistory.length > 0 ? { familyHistory } : {}),
+        ...(cleanFamilyNote ? { familyHistoryNote: cleanFamilyNote } : {}),
         authProvider: providerKind,
         securityQuestion: resolvedQuestion,
         securityAnswerSalt,
@@ -576,7 +626,7 @@ export function AuthModal({
       };
 
       setCreatedProfile(localProfile);
-      onProfileReady(localProfile);
+      onProfileReady(localProfile, { isNewSignup: true });
       setStep(5);
     } catch (err) {
       setError(mapFirebaseAuthError(err));
@@ -1277,6 +1327,90 @@ export function AuthModal({
               </div>
             </div>
 
+            {/* Optional Personal & Family Mental Fitness History */}
+            <div className="space-y-4 rounded-xl border border-[#DFD6CB]/85 bg-white/50 p-3.5">
+              <div>
+                <p className="text-sm font-medium text-[#2A241E]">
+                  Mental Wellness Background{' '}
+                  <span className="font-normal text-[#736A60]">(Optional &amp; Private)</span>
+                </p>
+                <p className="mt-0.5 text-xs leading-relaxed text-[#6A6157]">
+                  Sharing past personal or family history helps MindMitra offer gentler, more
+                  relevant insights. This is never used for diagnosis.
+                </p>
+              </div>
+
+              <div>
+                <p className="mb-1.5 text-xs font-medium text-[#2A241E]">
+                  Have you experienced any mental health challenges in the past?
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {MENTAL_HISTORY_OPTIONS.map((option) => {
+                    const active = personalHistory.includes(option);
+                    return (
+                      <button
+                        key={`personal-${option}`}
+                        type="button"
+                        onClick={() => toggleHistoryOption(setPersonalHistory, option)}
+                        className={`rounded-full border px-3 py-1 text-[11px] font-medium transition-colors ${
+                          active
+                            ? 'border-[#5C755D] bg-[#E5EFE2] text-[#2B482E]'
+                            : 'border-[#D8CFC3]/85 bg-white/65 text-[#4A433B] hover:border-[#5C755D]/60'
+                        }`}
+                      >
+                        {option}
+                      </button>
+                    );
+                  })}
+                </div>
+                {personalHistory.some((o) => o !== 'None' && o !== 'Prefer not to say') && (
+                  <input
+                    type="text"
+                    value={personalHistoryNote}
+                    onChange={(event) => setPersonalHistoryNote(event.target.value)}
+                    placeholder="Optional brief context (max 300 chars)"
+                    maxLength={VALIDATION_LIMITS.historyNoteMax}
+                    className={`${inputClass} mt-2`}
+                  />
+                )}
+              </div>
+
+              <div className="border-t border-[#E4DBD0] pt-3">
+                <p className="mb-1.5 text-xs font-medium text-[#2A241E]">
+                  Has anyone in your family experienced any mental health challenges?
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {MENTAL_HISTORY_OPTIONS.map((option) => {
+                    const active = familyHistory.includes(option);
+                    return (
+                      <button
+                        key={`family-${option}`}
+                        type="button"
+                        onClick={() => toggleHistoryOption(setFamilyHistory, option)}
+                        className={`rounded-full border px-3 py-1 text-[11px] font-medium transition-colors ${
+                          active
+                            ? 'border-[#8F74BC] bg-[#EFEAF8] text-[#4C3970]'
+                            : 'border-[#D8CFC3]/85 bg-white/65 text-[#4A433B] hover:border-[#8F74BC]/60'
+                        }`}
+                      >
+                        {option}
+                      </button>
+                    );
+                  })}
+                </div>
+                {familyHistory.some((o) => o !== 'None' && o !== 'Prefer not to say') && (
+                  <input
+                    type="text"
+                    value={familyHistoryNote}
+                    onChange={(event) => setFamilyHistoryNote(event.target.value)}
+                    placeholder="Optional brief family context (max 300 chars)"
+                    maxLength={VALIDATION_LIMITS.historyNoteMax}
+                    className={`${inputClass} mt-2`}
+                  />
+                )}
+              </div>
+            </div>
+
             {error && (
               <p className="rounded-lg bg-[#C86D51]/10 px-3 py-2 text-sm text-[#9F3D22]" role="alert">
                 {error}
@@ -1509,11 +1643,19 @@ export function AuthModal({
               </button>
             </div>
 
-            <div className="flex items-center justify-between rounded-xl border border-[#DFD6CB]/90 bg-white/65 p-3.5 text-sm">
-              <div>
+            <div className="flex items-start justify-between gap-3 rounded-xl border border-[#DFD6CB]/90 bg-white/65 p-3.5 text-sm">
+              <div className="min-w-0">
                 <p className="text-xs font-medium text-[#736A60]">Personal Details</p>
                 <p className="mt-0.5 text-[#1E1B18]">
                   Age {age} · {gender}
+                </p>
+                <p className="mt-1 text-xs text-[#574F46]">
+                  Past history:{' '}
+                  {personalHistory.length > 0 ? personalHistory.join(', ') : 'Not specified'}
+                </p>
+                <p className="text-xs text-[#574F46]">
+                  Family history:{' '}
+                  {familyHistory.length > 0 ? familyHistory.join(', ') : 'Not specified'}
                 </p>
               </div>
               <button
@@ -1522,7 +1664,7 @@ export function AuthModal({
                   setError('');
                   setStep(2);
                 }}
-                className="text-xs font-medium text-[#B85C41] underline-offset-2 hover:underline"
+                className="shrink-0 text-xs font-medium text-[#B85C41] underline-offset-2 hover:underline"
               >
                 Edit
               </button>
@@ -1639,10 +1781,16 @@ export function AuthModal({
 
             <button
               type="button"
-              onClick={handleClose}
+              onClick={() => {
+                const profileToStart = createdProfile;
+                handleClose();
+                if (profileToStart && onContinueAfterSignup) {
+                  onContinueAfterSignup(profileToStart);
+                }
+              }}
               className="mt-6 w-full rounded-full bg-[#C86D51] px-6 py-3 text-sm font-medium text-white shadow-sm transition-colors hover:bg-[#B35A3F]"
             >
-              Continue to MindMitra
+              Continue to Daily Check-in
             </button>
           </div>
         )}

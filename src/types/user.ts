@@ -1,5 +1,5 @@
 import type { Timestamp } from 'firebase/firestore';
-import type { GenderOption } from '../lib/security';
+import type { GenderOption, MentalHistoryOption } from '../lib/security';
 
 export type AuthProviderKind = 'password' | 'google' | 'google+password';
 
@@ -12,6 +12,10 @@ export interface UserProfile {
   age: number;
   gender: GenderOption;
   photoUrl?: string;
+  personalHistory?: MentalHistoryOption[];
+  personalHistoryNote?: string;
+  familyHistory?: MentalHistoryOption[];
+  familyHistoryNote?: string;
   authProvider: AuthProviderKind;
   securityQuestion: string;
   securityAnswerSalt: string;

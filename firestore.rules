@@ -27,6 +27,12 @@ service cloud.firestore {
         && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidDateKey(dateKey) {
+      return dateKey is string
+        && dateKey.size() == 10
+        && dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
     function isValidMemberId(id) {
       return id is string
         && id.size() == 12
@@ -44,6 +50,37 @@ service cloud.firestore {
             || data.photoUrl.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')
           )
         );
+    }
+
+    function validHistoryOptions() {
+      return [
+        'None',
+        'Anxiety',
+        'Depression',
+        'Burnout / Chronic Stress',
+        'PTSD / Trauma',
+        'Bipolar Disorder',
+        'OCD',
+        'ADHD',
+        'Sleep Disorder',
+        'Other',
+        'Prefer not to say'
+      ];
+    }
+
+    function isValidOptionalHistory(data) {
+      return (!('personalHistory' in data) || (
+          data.personalHistory is list
+          && data.personalHistory.size() <= 10
+          && data.personalHistory.hasOnly(validHistoryOptions())
+        ))
+        && (!('personalHistoryNote' in data) || (data.personalHistoryNote is string && data.personalHistoryNote.size() <= 300))
+        && (!('familyHistory' in data) || (
+          data.familyHistory is list
+          && data.familyHistory.size() <= 10
+          && data.familyHistory.hasOnly(validHistoryOptions())
+        ))
+        && (!('familyHistoryNote' in data) || (data.familyHistoryNote is string && data.familyHistoryNote.size() <= 300));
     }
 
     // ---- Validation Blueprints ----
@@ -72,6 +109,10 @@ service cloud.firestore {
         'age',
         'gender',
         'photoUrl',
+        'personalHistory',
+        'personalHistoryNote',
+        'familyHistory',
+        'familyHistoryNote',
         'authProvider',
         'securityQuestion',
         'securityAnswerSalt',
@@ -93,6 +134,7 @@ service cloud.firestore {
         && data.age is int && data.age >= 13 && data.age <= 120
         && data.gender is string && data.gender in ['Female', 'Male', 'Non-binary', 'Prefer not to say']
         && isValidOptionalPhotoUrl(data)
+        && isValidOptionalHistory(data)
         && data.authProvider is string && data.authProvider in ['password', 'google', 'google+password']
         && data.securityQuestion is string && data.securityQuestion.size() >= 5 && data.securityQuestion.size() <= 140
         && data.securityAnswerSalt is string && data.securityAnswerSalt.size() >= 16 && data.securityAnswerSalt.size() <= 64
@@ -129,6 +171,179 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidDailySurvey(data, userId, dateKey) {
+      let requiredKeys = [
+        'uid',
+        'dateKey',
+        'moodEmotion',
+        'moodRating',
+        'sleepHours',
+        'sleepQuality',
+        'stressRating',
+        'stressFactors',
+        'energyLevel',
+        'energyScore',
+        'motivationLevel',
+        'overwhelmLevel',
+        'reflectionMode',
+        'completedAt',
+        'updatedAt'
+      ];
+      let allowedKeys = [
+        'uid',
+        'dateKey',
+        'moodEmotion',
+        'moodRating',
+        'sleepHours',
+        'sleepQuality',
+        'stressRating',
+        'stressFactors',
+        'stressOtherNote',
+        'energyLevel',
+        'energyScore',
+        'motivationLevel',
+        'overwhelmLevel',
+        'reflectionMode',
+        'reflectionText',
+        'mediaDurationSec',
+        'followUpAnswers',
+        'rootCauseSummary',
+        'completedAt',
+        'updatedAt'
+      ];
+      let validStressFactors = [
+        'Academic pressure',
+        'Exams or assignments',
+        'Family responsibilities',
+        'Personal relationships',
+        'Career concerns',
+        'Financial concerns',
+        'Health concerns',
+        'Overthinking',
+        'No particular reason',
+        'Other'
+      ];
+
+      return data.keys().hasAll(requiredKeys)
+        && data.keys().hasOnly(allowedKeys)
+        && data.uid is string && data.uid == userId && data.uid == request.auth.uid && isValidId(data.uid)
+        && data.dateKey is string && data.dateKey == dateKey && isValidDateKey(data.dateKey)
+        && data.moodEmotion is string && data.moodEmotion in [
+          'Very happy',
+          'Happy',
+          'Neutral',
+          'Sad',
+          'Anxious',
+          'Irritated',
+          'Stressed',
+          'Tired',
+          'Calm'
+        ]
+        && data.moodRating is int && data.moodRating >= 1 && data.moodRating <= 10
+        && data.sleepHours is string && data.sleepHours in [
+          'Less than 4 hours',
+          '4–5 hours',
+          '6–7 hours',
+          '7–9 hours',
+          'More than 9 hours'
+        ]
+        && data.sleepQuality is string && data.sleepQuality in [
+          'Very good',
+          'Good',
+          'Average',
+          'Poor',
+          'Very poor'
+        ]
+        && data.stressRating is int && data.stressRating >= 1 && data.stressRating <= 10
+        && data.stressFactors is list
+        && data.stressFactors.size() <= 10
+        && data.stressFactors.hasOnly(validStressFactors)
+        && (!('stressOtherNote' in data) || (data.stressOtherNote is string && data.stressOtherNote.size() <= 200))
+        && data.energyLevel is string && data.energyLevel in [
+          'Very energetic',
+          'Energetic',
+          'Moderate',
+          'Low energy',
+          'Completely exhausted'
+        ]
+        && data.energyScore is int && data.energyScore >= 1 && data.energyScore <= 10
+        && data.motivationLevel is string && data.motivationLevel in [
+          'Highly motivated',
+          'Motivated',
+          'Neutral',
+          'Slightly unmotivated',
+          'Not motivated at all'
+        ]
+        && data.overwhelmLevel is string && data.overwhelmLevel in [
+          'Not at all',
+          'Slightly',
+          'Moderately',
+          'Very much',
+          'Extremely'
+        ]
+        && data.reflectionMode is string && data.reflectionMode in ['text', 'audio', 'video']
+        && (!('reflectionText' in data) || (data.reflectionText is string && data.reflectionText.size() <= 2000))
+        && (!('mediaDurationSec' in data) || (data.mediaDurationSec is int && data.mediaDurationSec >= 0 && data.mediaDurationSec <= 600))
+        && (!('followUpAnswers' in data) || (data.followUpAnswers is map && data.followUpAnswers.size() <= 10))
+        && (!('rootCauseSummary' in data) || (data.rootCauseSummary is string && data.rootCauseSummary.size() <= 500))
+        && data.completedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSurveyDraft(data, userId) {
+      let allowedKeys = [
+        'uid',
+        'dateKey',
+        'step',
+        'moodEmotion',
+        'moodRating',
+        'sleepHours',
+        'sleepQuality',
+        'stressRating',
+        'stressFactors',
+        'stressOtherNote',
+        'energyLevel',
+        'motivationLevel',
+        'overwhelmLevel',
+        'reflectionMode',
+        'reflectionText',
+        'followUpAnswers',
+        'updatedAt'
+      ];
+      let validStressFactors = [
+        'Academic pressure',
+        'Exams or assignments',
+        'Family responsibilities',
+        'Personal relationships',
+        'Career concerns',
+        'Financial concerns',
+        'Health concerns',
+        'Overthinking',
+        'No particular reason',
+        'Other'
+      ];
+
+      return data.keys().hasAll(['uid', 'dateKey', 'step', 'updatedAt'])
+        && data.keys().hasOnly(allowedKeys)
+        && data.uid is string && data.uid == userId && data.uid == request.auth.uid && isValidId(data.uid)
+        && data.dateKey is string && isValidDateKey(data.dateKey)
+        && data.step is int && data.step >= 1 && data.step <= 6
+        && (!('moodEmotion' in data) || (data.moodEmotion is string && data.moodEmotion.size() <= 30))
+        && (!('moodRating' in data) || (data.moodRating is int && data.moodRating >= 1 && data.moodRating <= 10))
+        && (!('sleepHours' in data) || (data.sleepHours is string && data.sleepHours.size() <= 40))
+        && (!('sleepQuality' in data) || (data.sleepQuality is string && data.sleepQuality.size() <= 20))
+        && (!('stressRating' in data) || (data.stressRating is int && data.stressRating >= 1 && data.stressRating <= 10))
+        && (!('stressFactors' in data) || (data.stressFactors is list && data.stressFactors.size() <= 10 && data.stressFactors.hasOnly(validStressFactors)))
+        && (!('stressOtherNote' in data) || (data.stressOtherNote is string && data.stressOtherNote.size() <= 200))
+        && (!('energyLevel' in data) || (data.energyLevel is string && data.energyLevel.size() <= 40))
+        && (!('motivationLevel' in data) || (data.motivationLevel is string && data.motivationLevel.size() <= 40))
+        && (!('overwhelmLevel' in data) || (data.overwhelmLevel is string && data.overwhelmLevel.size() <= 20))
+        && (!('reflectionMode' in data) || (data.reflectionMode is string && data.reflectionMode in ['text', 'audio', 'video']))
+        && (!('reflectionText' in data) || (data.reflectionText is string && data.reflectionText.size() <= 2000))
+        && (!('followUpAnswers' in data) || (data.followUpAnswers is map && data.followUpAnswers.size() <= 10))
+        && data.updatedAt is timestamp;
+    }
+
     // ---- Private User Profiles (PII Isolated to Owner Only) ----
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
@@ -155,6 +370,10 @@ service cloud.firestore {
           'age',
           'gender',
           'photoUrl',
+          'personalHistory',
+          'personalHistoryNote',
+          'familyHistory',
+          'familyHistoryNote',
           'authProvider',
           'securityQuestion',
           'securityAnswerSalt',
@@ -162,6 +381,64 @@ service cloud.firestore {
           'updatedAt'
         ]);
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+      // ---- Daily Wellness Surveys (Owner-Only Subcollection, Master-Gate Sync) ----
+      match /surveys/{dateKey} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidDateKey(dateKey) && request.auth.uid == userId;
+        allow list: if isSignedIn() && request.auth.uid == userId && resource.data.uid == request.auth.uid;
+        allow create: if isSignedIn()
+          && isValidId(userId)
+          && isValidDateKey(dateKey)
+          && request.auth.uid == userId
+          && isValidDailySurvey(incoming(), userId, dateKey)
+          && incoming().completedAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isSignedIn()
+          && isValidId(userId)
+          && isValidDateKey(dateKey)
+          && request.auth.uid == userId
+          && isValidDailySurvey(incoming(), userId, dateKey)
+          && incoming().uid == existing().uid
+          && incoming().dateKey == existing().dateKey
+          && incoming().completedAt == existing().completedAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'moodEmotion',
+            'moodRating',
+            'sleepHours',
+            'sleepQuality',
+            'stressRating',
+            'stressFactors',
+            'stressOtherNote',
+            'energyLevel',
+            'energyScore',
+            'motivationLevel',
+            'overwhelmLevel',
+            'reflectionMode',
+            'reflectionText',
+            'mediaDurationSec',
+            'followUpAnswers',
+            'rootCauseSummary',
+            'updatedAt'
+          ]);
+        allow delete: if isSignedIn() && isValidId(userId) && isValidDateKey(dateKey) && request.auth.uid == userId;
+      }
+
+      // ---- Live Auto-Saved Survey Drafts (Owner-Only) ----
+      match /drafts/{draftId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(draftId) && request.auth.uid == userId;
+        allow list: if false;
+        allow create, update: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(draftId)
+          && draftId == 'daily'
+          && request.auth.uid == userId
+          && isValidSurveyDraft(incoming(), userId)
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(draftId) && request.auth.uid == userId;
+      }
     }
 
     // ---- Personalized MindMitra ID Lookup (Single-Doc Read Only, No Enumeration) ----

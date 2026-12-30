@@ -3,18 +3,24 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import type { User } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit, query, where } from 'firebase/firestore';
 import { ArrowRight, Menu, Play, X } from 'lucide-react';
 import { LotusMark } from './components/LotusMark';
 import { AuthModal, AuthMode } from './components/AuthModal';
 import { AccountModal } from './components/AccountModal';
 import { DemoModal } from './components/DemoModal';
+import { DailySurveyView } from './components/DailySurveyModal';
+import { DashboardView } from './components/DashboardView';
 import { OperationType, auth, db, handleFirestoreError } from './lib/firebase';
 import { getInitials } from './lib/security';
+import { getLocalDateKey } from './lib/surveyData';
+import type { DailySurveyRecord } from './types/survey';
 import type { UserProfile } from './types/user';
+
+type AppView = 'landing' | 'survey' | 'dashboard';
 
 const HERO_IMAGE = '/src/assets/images/mindmitra_hero_window_1798006401635.jpg';
 
@@ -50,6 +56,8 @@ const HOW_IT_WORKS_STEPS = [
 ];
 
 export default function App() {
+  // Always open on the landing page first every time the site loads.
+  const [appView, setAppView] = useState<AppView>('landing');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [authModal, setAuthModal] = useState<{ open: boolean; mode: AuthMode }>({
     open: false,
@@ -58,16 +66,31 @@ export default function App() {
   const [demoOpen, setDemoOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
 
-  // Firebase Auth Readiness Gate + Signed-in profile
+  // Firebase Auth Readiness Gate + Signed-in profile & surveys
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  const [surveys, setSurveys] = useState<DailySurveyRecord[]>([]);
+
+  const loadUserSurveys = useCallback(async (uid: string): Promise<DailySurveyRecord[]> => {
+    const path = `users/${uid}/surveys`;
+    try {
+      const q = query(collection(db, 'users', uid, 'surveys'), where('uid', '==', uid), limit(100));
+      const snap = await getDocs(q);
+      const list = snap.docs.map((d) => d.data() as DailySurveyRecord);
+      setSurveys(list);
+      return list;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, path);
+    }
+  }, []);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
       if (!user) {
         setUserProfile(null);
+        setSurveys([]);
         setAuthReady(true);
         return;
       }
@@ -75,9 +98,12 @@ export default function App() {
       try {
         const profileSnap = await getDoc(doc(db, 'users', user.uid));
         if (profileSnap.exists()) {
-          setUserProfile(profileSnap.data() as UserProfile);
+          const profile = profileSnap.data() as UserProfile;
+          setUserProfile(profile);
+          await loadUserSurveys(user.uid);
         } else {
           setUserProfile(null);
+          setSurveys([]);
         }
       } catch (err) {
         handleFirestoreError(err, OperationType.GET, `users/${user.uid}`);
@@ -87,25 +113,101 @@ export default function App() {
     });
 
     return unsubscribe;
-  }, []);
+  }, [loadUserSurveys]);
 
   const openAuth = (mode: AuthMode) => {
     setMobileMenuOpen(false);
     setAuthModal({ open: true, mode });
   };
 
+  const handleProfileReady = async (
+    profile: UserProfile,
+    meta?: { isNewSignup?: boolean },
+  ) => {
+    setUserProfile(profile);
+    if (meta?.isNewSignup) {
+      // Wait for user to copy MindMitra ID & click "Continue to Daily Check-in"
+      setSurveys([]);
+      return;
+    }
+
+    // Returning user logging in: check if today's daily survey is already completed
+    const loaded = await loadUserSurveys(profile.uid);
+    const todayKey = getLocalDateKey();
+    const doneToday = loaded.some((s) => s.dateKey === todayKey);
+    setAppView(doneToday ? 'dashboard' : 'survey');
+  };
+
+  const handleContinueAfterSignup = (profile: UserProfile) => {
+    setUserProfile(profile);
+    setAppView('survey');
+  };
+
+  const handleSurveyComplete = (record: DailySurveyRecord) => {
+    setSurveys((prev) => {
+      const filtered = prev.filter((s) => s.dateKey !== record.dateKey);
+      return [...filtered, record];
+    });
+    setAppView('dashboard');
+  };
+
   const handleSignOut = async () => {
     await signOut(auth);
     setUserProfile(null);
     setFirebaseUser(null);
+    setSurveys([]);
     setAccountOpen(false);
     setMobileMenuOpen(false);
+    setAppView('landing');
   };
 
   const isFullySignedIn = Boolean(userProfile);
   const needsProfileCompletion = authReady && Boolean(firebaseUser) && !userProfile;
-  const firstName = userProfile?.fullName?.split(/\s+/)[0] || firebaseUser?.displayName?.split(/\s+/)[0] || 'Account';
+  const firstName =
+    userProfile?.fullName?.split(/\s+/)[0] || firebaseUser?.displayName?.split(/\s+/)[0] || 'Account';
 
+  const todayKey = getLocalDateKey();
+  const todaySurvey = surveys.find((s) => s.dateKey === todayKey) || null;
+  const todaySurveyPending = isFullySignedIn && !todaySurvey;
+
+  // -------- DAILY SURVEY VIEW --------
+  if (appView === 'survey' && userProfile) {
+    return (
+      <DailySurveyView
+        uid={userProfile.uid}
+        firstName={firstName}
+        existingTodaySurvey={todaySurvey}
+        onComplete={handleSurveyComplete}
+        onSkip={() => setAppView('dashboard')}
+      />
+    );
+  }
+
+  // -------- DASHBOARD VIEW --------
+  if (appView === 'dashboard' && userProfile) {
+    return (
+      <>
+        <DashboardView
+          profile={userProfile}
+          surveys={surveys}
+          todaySurveyPending={todaySurveyPending}
+          onStartSurvey={() => setAppView('survey')}
+          onOpenAccount={() => setAccountOpen(true)}
+          onBackToLanding={() => setAppView('landing')}
+          onSignOut={handleSignOut}
+        />
+        <AccountModal
+          isOpen={accountOpen}
+          profile={userProfile}
+          onClose={() => setAccountOpen(false)}
+          onSignOut={handleSignOut}
+          onProfileUpdated={(updated) => setUserProfile(updated)}
+        />
+      </>
+    );
+  }
+
+  // -------- LANDING PAGE (unchanged display, shown first on every visit) --------
   return (
     <div className="min-h-screen w-full bg-[#FFFFFF] text-[#1E1B18] overflow-x-clip">
       {/* Header */}
@@ -141,25 +243,34 @@ export default function App() {
           {/* Desktop Action Buttons / Account Control */}
           <div className="hidden shrink-0 items-center gap-3 md:flex">
             {isFullySignedIn && userProfile ? (
-              <button
-                type="button"
-                onClick={() => setAccountOpen(true)}
-                className="inline-flex items-center gap-2.5 whitespace-nowrap rounded-full border border-[#DCD4CA] bg-[#FAF7F2] py-1.5 pl-1.5 pr-4 text-[14px] font-medium text-[#1E1B18] transition-colors hover:border-[#C86D51] hover:text-[#C86D51]"
-              >
-                <span className="flex h-7 w-7 items-center justify-center overflow-hidden rounded-full bg-[#EDE5DA] text-xs font-semibold text-[#5C544C]">
-                  {userProfile.photoUrl ? (
-                    <img
-                      src={userProfile.photoUrl}
-                      alt={userProfile.fullName}
-                      referrerPolicy="no-referrer"
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    getInitials(userProfile.fullName)
-                  )}
-                </span>
-                <span>{firstName}</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setAppView(todaySurveyPending ? 'survey' : 'dashboard')}
+                  className="whitespace-nowrap shrink-0 rounded-lg bg-[#C86D51] px-4 py-2 text-[14px] font-medium text-white shadow-sm transition-colors duration-150 hover:bg-[#B35A3F]"
+                >
+                  Dashboard
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAccountOpen(true)}
+                  className="inline-flex items-center gap-2 whitespace-nowrap rounded-full border border-[#DCD4CA] bg-[#FAF7F2] py-1.5 pl-1.5 pr-3.5 text-[14px] font-medium text-[#1E1B18] transition-colors hover:border-[#C86D51] hover:text-[#C86D51]"
+                >
+                  <span className="flex h-7 w-7 items-center justify-center overflow-hidden rounded-full bg-[#EDE5DA] text-xs font-semibold text-[#5C544C]">
+                    {userProfile.photoUrl ? (
+                      <img
+                        src={userProfile.photoUrl}
+                        alt={userProfile.fullName}
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      getInitials(userProfile.fullName)
+                    )}
+                  </span>
+                  <span>{firstName}</span>
+                </button>
+              </>
             ) : needsProfileCompletion ? (
               <button
                 type="button"
@@ -222,16 +333,16 @@ export default function App() {
                     type="button"
                     onClick={() => {
                       setMobileMenuOpen(false);
-                      setAccountOpen(true);
+                      setAppView(todaySurveyPending ? 'survey' : 'dashboard');
                     }}
-                    className="w-full rounded-lg border border-[#DCD4CA] bg-white px-4 py-2.5 text-[14px] font-medium text-[#2A2520] transition-colors hover:border-[#C86D51]"
+                    className="w-full rounded-lg bg-[#C86D51] px-5 py-2.5 text-[14px] font-medium text-white transition-colors hover:bg-[#B35A3F]"
                   >
-                    My Account ({userProfile.mindMitraId})
+                    Dashboard
                   </button>
                   <button
                     type="button"
                     onClick={handleSignOut}
-                    className="w-full rounded-lg bg-[#C86D51] px-5 py-2.5 text-[14px] font-medium text-white transition-colors hover:bg-[#B35A3F]"
+                    className="w-full rounded-lg border border-[#DCD4CA] bg-white px-4 py-2.5 text-[14px] font-medium text-[#2A2520] transition-colors hover:border-[#C86D51]"
                   >
                     Sign Out
                   </button>
@@ -309,14 +420,14 @@ export default function App() {
                     type="button"
                     onClick={() =>
                       isFullySignedIn
-                        ? setAccountOpen(true)
+                        ? setAppView(todaySurveyPending ? 'survey' : 'dashboard')
                         : openAuth('signup')
                     }
                     className="inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-[#C86D51] px-4 py-2 text-[13px] font-medium text-white shadow-sm transition-colors duration-150 hover:bg-[#B35A3F] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C86D51] sm:min-h-[46px] sm:gap-2 sm:px-6 sm:py-2.5 sm:text-[14px] lg:min-h-[48px] lg:px-7 lg:py-3 lg:text-[15px]"
                   >
                     <span>
                       {isFullySignedIn
-                        ? 'My Account'
+                        ? 'Open Dashboard'
                         : needsProfileCompletion
                           ? 'Complete Profile'
                           : 'Get Started'}
@@ -394,10 +505,14 @@ export default function App() {
             </p>
             <button
               type="button"
-              onClick={() => (isFullySignedIn ? setAccountOpen(true) : openAuth('signup'))}
+              onClick={() =>
+                isFullySignedIn
+                  ? setAppView(todaySurveyPending ? 'survey' : 'dashboard')
+                  : openAuth('signup')
+              }
               className="mt-7 inline-flex items-center gap-2 text-[15px] font-medium text-[#C86D51] transition-colors hover:text-[#9F4E35] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#C86D51]"
             >
-              <span>{isFullySignedIn ? 'Open your profile' : 'Begin your daily check-in'}</span>
+              <span>{isFullySignedIn ? 'Go to dashboard' : 'Begin your daily check-in'}</span>
               <ArrowRight className="h-4 w-4 shrink-0" />
             </button>
           </div>
@@ -490,7 +605,8 @@ export default function App() {
         googlePrefillUser={needsProfileCompletion ? firebaseUser : null}
         onClose={() => setAuthModal((prev) => ({ ...prev, open: false }))}
         onSwitchMode={(mode) => setAuthModal({ open: true, mode })}
-        onProfileReady={(profile) => setUserProfile(profile)}
+        onProfileReady={handleProfileReady}
+        onContinueAfterSignup={handleContinueAfterSignup}
       />
 
       <AccountModal
@@ -498,6 +614,7 @@ export default function App() {
         profile={userProfile}
         onClose={() => setAccountOpen(false)}
         onSignOut={handleSignOut}
+        onProfileUpdated={(updated) => setUserProfile(updated)}
       />
 
       <DemoModal
